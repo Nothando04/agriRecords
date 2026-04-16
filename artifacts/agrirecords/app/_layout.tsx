@@ -28,6 +28,7 @@ function RootLayoutNav() {
       <Stack.Screen name="auth/register" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="records/add" options={{ presentation: "modal", headerShown: false }} />
+      <Stack.Screen name="admin/index" options={{ headerShown: false }} />
     </Stack>
   );
 }
