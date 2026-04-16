@@ -36,7 +36,9 @@
           "color": "#2d7d32",
           "sounds": []
         }
-      ]
+      ],
+      "expo-local-authentication",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

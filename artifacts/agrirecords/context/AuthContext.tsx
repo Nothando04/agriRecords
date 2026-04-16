@@ -1,5 +1,13 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { AppState, AppStateStatus, Platform } from "react-native";
+import { secureDelete, secureGet, secureSet } from "@/services/secureStorage";
 
 export interface User {
   farmer_id: number;
@@ -20,6 +28,7 @@ interface AuthContextType {
   login: (username: string, password: string) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
   logout: () => Promise<void>;
+  resetInactivityTimer: () => void;
 }
 
 interface RegisterData {
@@ -32,23 +41,44 @@ interface RegisterData {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const BASE_URL = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
+export const BASE_URL = `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`;
+
+// Auto-logout after 30 minutes of inactivity (mobile only)
+const INACTIVITY_MS = 30 * 60 * 1000;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appState = useRef<AppStateStatus>(AppState.currentState);
+
+  // ── Restore session from secure storage ──────────────────────────────────
   useEffect(() => {
     const restore = async () => {
       try {
-        const storedToken = await AsyncStorage.getItem("auth_token");
-        const storedUser = await AsyncStorage.getItem("auth_user");
+        const storedToken = await secureGet("auth_token");
+        const storedUser = await secureGet("auth_user");
         if (storedToken && storedUser) {
+          // Basic JWT expiry check (decode without verifying signature)
+          const parts = storedToken.split(".");
+          if (parts.length === 3) {
+            const payload = JSON.parse(atob(parts[1]));
+            if (payload.exp && payload.exp * 1000 < Date.now()) {
+              await secureDelete("auth_token");
+              await secureDelete("auth_user");
+              setIsLoading(false);
+              return;
+            }
+          }
           setToken(storedToken);
           setUser(JSON.parse(storedUser));
         }
       } catch {
+        // Corrupted storage — clear it
+        await secureDelete("auth_token");
+        await secureDelete("auth_user");
       } finally {
         setIsLoading(false);
       }
@@ -56,16 +86,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     restore();
   }, []);
 
+  // ── Auto-logout on inactivity (native only) ───────────────────────────────
+  const doLogout = useCallback(async () => {
+    await secureDelete("auth_token");
+    await secureDelete("auth_user");
+    setToken(null);
+    setUser(null);
+  }, []);
+
+  const resetInactivityTimer = useCallback(() => {
+    if (Platform.OS === "web") return;
+    if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    inactivityTimer.current = setTimeout(() => {
+      if (token) doLogout();
+    }, INACTIVITY_MS);
+  }, [token, doLogout]);
+
+  useEffect(() => {
+    if (!token || Platform.OS === "web") return;
+    resetInactivityTimer();
+    return () => {
+      if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    };
+  }, [token, resetInactivityTimer]);
+
+  // Auto-logout when app is backgrounded for a long time
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let backgroundedAt: number | null = null;
+
+    const sub = AppState.addEventListener("change", (nextState: AppStateStatus) => {
+      if (appState.current === "active" && nextState === "background") {
+        backgroundedAt = Date.now();
+      } else if (nextState === "active" && backgroundedAt) {
+        const elapsed = Date.now() - backgroundedAt;
+        if (elapsed > INACTIVITY_MS && token) {
+          doLogout();
+        } else {
+          resetInactivityTimer();
+        }
+        backgroundedAt = null;
+      }
+      appState.current = nextState;
+    });
+
+    return () => sub.remove();
+  }, [token, doLogout, resetInactivityTimer]);
+
+  // ── Auth actions ──────────────────────────────────────────────────────────
   const login = useCallback(async (username: string, password: string) => {
     const res = await fetch(`${BASE_URL}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username: username.trim().toLowerCase(), password }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Login failed");
-    await AsyncStorage.setItem("auth_token", data.token);
-    await AsyncStorage.setItem("auth_user", JSON.stringify(data.user));
+    await secureSet("auth_token", data.token);
+    await secureSet("auth_user", JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);
   }, []);
@@ -74,25 +152,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await fetch(`${BASE_URL}/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(regData),
+      body: JSON.stringify({ ...regData, username: regData.username.trim().toLowerCase() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Registration failed");
-    await AsyncStorage.setItem("auth_token", data.token);
-    await AsyncStorage.setItem("auth_user", JSON.stringify(data.user));
+    await secureSet("auth_token", data.token);
+    await secureSet("auth_user", JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);
   }, []);
 
   const logout = useCallback(async () => {
-    await AsyncStorage.removeItem("auth_token");
-    await AsyncStorage.removeItem("auth_user");
-    setToken(null);
-    setUser(null);
-  }, []);
+    if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+    await doLogout();
+  }, [doLogout]);
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, token, isLoading, login, register, logout, resetInactivityTimer }}
+    >
       {children}
     </AuthContext.Provider>
   );

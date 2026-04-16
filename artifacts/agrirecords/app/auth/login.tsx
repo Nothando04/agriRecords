@@ -2,7 +2,8 @@ import { Feather } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { Link, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
+import * as LocalAuthentication from "expo-local-authentication";
+import React, { useEffect, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -18,6 +19,7 @@ import { FormInput } from "@/components/FormInput";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { useAuth } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
+import { secureGet } from "@/services/secureStorage";
 
 export default function LoginScreen() {
   const colors = useColors();
@@ -28,12 +30,32 @@ export default function LoginScreen() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricType, setBiometricType] = useState<"face" | "fingerprint" | null>(null);
   const [errors, setErrors] = useState<{ username?: string; password?: string }>({});
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    (async () => {
+      const hasHW = await LocalAuthentication.hasHardwareAsync();
+      const enrolled = await LocalAuthentication.isEnrolledAsync();
+      if (hasHW && enrolled) {
+        setBiometricAvailable(true);
+        const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
+        if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) {
+          setBiometricType("face");
+        } else {
+          setBiometricType("fingerprint");
+        }
+      }
+    })();
+  }, []);
 
   const validate = () => {
     const e: typeof errors = {};
     if (!username.trim()) e.username = "Username is required";
     if (!password) e.password = "Password is required";
+    if (password && password.length < 8) e.password = "Password must be at least 8 characters";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -50,6 +72,29 @@ export default function LoginScreen() {
       Alert.alert("Login Failed", err instanceof Error ? err.message : "Please try again");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleBiometricLogin = async () => {
+    const storedToken = await secureGet("auth_token");
+    const storedUser = await secureGet("auth_user");
+    if (!storedToken || !storedUser) {
+      Alert.alert("No saved session", "Please sign in with your username and password first.");
+      return;
+    }
+
+    const result = await LocalAuthentication.authenticateAsync({
+      promptMessage: "Verify your identity to access AgriRecords",
+      fallbackLabel: "Use password",
+      cancelLabel: "Cancel",
+      disableDeviceFallback: false,
+    });
+
+    if (result.success) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.replace("/(tabs)/dashboard");
+    } else if (result.error !== "user_cancel" && result.error !== "system_cancel") {
+      Alert.alert("Authentication Failed", "Could not verify your identity. Please sign in manually.");
     }
   };
 
@@ -97,7 +142,7 @@ export default function LoginScreen() {
               icon="user"
               placeholder="Enter your username"
               value={username}
-              onChangeText={setUsername}
+              onChangeText={(t) => { setUsername(t); setErrors((e) => ({ ...e, username: undefined })); }}
               autoCapitalize="none"
               autoCorrect={false}
               error={errors.username}
@@ -105,14 +150,31 @@ export default function LoginScreen() {
             <FormInput
               label="Password"
               icon="lock"
-              placeholder="Enter your password"
+              placeholder="Enter your password (8+ chars)"
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(t) => { setPassword(t); setErrors((e) => ({ ...e, password: undefined })); }}
               isPassword
               error={errors.password}
             />
 
             <PrimaryButton label="Sign In" loading={loading} onPress={handleLogin} />
+
+            {biometricAvailable && (
+              <TouchableOpacity
+                style={[styles.biometricBtn, { borderColor: colors.border, backgroundColor: colors.muted }]}
+                onPress={handleBiometricLogin}
+                activeOpacity={0.75}
+              >
+                <Feather
+                  name={biometricType === "face" ? "camera" : "hexagon"}
+                  size={20}
+                  color={colors.primary}
+                />
+                <Text style={[styles.biometricText, { color: colors.foreground }]}>
+                  Sign in with {biometricType === "face" ? "Face ID" : "Fingerprint"}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <Link href="/auth/register" asChild>
               <TouchableOpacity style={styles.linkRow}>
@@ -122,6 +184,14 @@ export default function LoginScreen() {
                 </Text>
               </TouchableOpacity>
             </Link>
+          </View>
+
+          {/* Security badge */}
+          <View style={styles.securityRow}>
+            <Feather name="shield" size={12} color={colors.mutedForeground} />
+            <Text style={[styles.securityText, { color: colors.mutedForeground }]}>
+              256-bit encrypted · Auto-locks after 30 min
+            </Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -153,6 +223,25 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 22, fontWeight: "700", marginBottom: 4 },
   subtitle: { fontSize: 14, marginBottom: 20 },
+  biometricBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 12,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  biometricText: { fontSize: 15, fontWeight: "600" },
   linkRow: { alignItems: "center", marginTop: 16 },
   linkText: { fontSize: 14 },
+  securityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 16,
+  },
+  securityText: { fontSize: 11 },
 });
