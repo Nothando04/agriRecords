@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "kGgkEqEXGv9sD2y4g4fta"
+uri = "file://artifacts/agrirecords/assets/images/icon.png"
+type = "image"
+title = "agrirecords app icon"

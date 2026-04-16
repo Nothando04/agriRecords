@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/"
+title = "AgriRecords"
+version = "1.0.0"
+id = "artifacts/agrirecords"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/" ]
+localPort = 22129
+
+[services.development]
+run = "pnpm --filter @workspace/agrirecords run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/agrirecords", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/agrirecords", "run", "serve" ]
+
+[services.env]
+PORT = "22129"
+BASE_PATH = "/"
