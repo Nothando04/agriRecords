@@ -274,6 +274,16 @@ export default function ProfileScreen() {
           )}
         </View>
 
+        {/* Security */}
+        <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>SECURITY</Text>
+        <MenuItem
+          icon="lock"
+          label="Change Password"
+          subtitle="Update your account password"
+          onPress={() => router.push("/auth/change-password")}
+          color={colors.primary}
+        />
+
         {/* Quick Actions */}
         <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>QUICK ACTIONS</Text>
         <MenuItem

@@ -176,6 +176,15 @@ export default function LoginScreen() {
               </TouchableOpacity>
             )}
 
+            <Link href="/auth/forgot-password" asChild>
+              <TouchableOpacity style={styles.forgotRow}>
+                <Feather name="unlock" size={13} color={colors.primary} />
+                <Text style={[styles.forgotText, { color: colors.primary }]}>Forgot your password?</Text>
+              </TouchableOpacity>
+            </Link>
+
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
             <Link href="/auth/register" asChild>
               <TouchableOpacity style={styles.linkRow}>
                 <Text style={[styles.linkText, { color: colors.mutedForeground }]}>
@@ -234,7 +243,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   biometricText: { fontSize: 15, fontWeight: "600" },
-  linkRow: { alignItems: "center", marginTop: 16 },
+  forgotRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 16 },
+  forgotText: { fontSize: 14, fontWeight: "600" },
+  divider: { height: 1, marginVertical: 16 },
+  linkRow: { alignItems: "center" },
   linkText: { fontSize: 14 },
   securityRow: {
     flexDirection: "row",

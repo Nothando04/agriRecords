@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { authLimiter } from "../middlewares/rateLimiter";
+import { authMiddleware, type AuthRequest } from "../middlewares/auth";
 
 const router = Router();
 const JWT_SECRET = process.env.SESSION_SECRET || "agrirecords-secret-2024";
@@ -155,6 +156,109 @@ router.post("/auth/login", authLimiter as any, async (req, res) => {
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Login failed" });
+  }
+});
+
+// ── Reset Password (forgot password self-service) ─────────────────────────────
+
+const resetPasswordSchema = z.object({
+  username: z.string().min(1, "Username is required").max(30),
+  email: z.string().email("Invalid email address").max(255),
+  new_password: passwordSchema,
+});
+
+router.post("/auth/reset-password", authLimiter as any, async (req, res) => {
+  const parsed = resetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.errors[0].message });
+    return;
+  }
+
+  const { username, email, new_password } = parsed.data;
+
+  try {
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.username, username.toLowerCase()))
+      .limit(1);
+
+    // Always hash even on failure to prevent timing attacks
+    const newHash = await bcrypt.hash(new_password, 12);
+
+    if (!user || user.email.toLowerCase() !== email.toLowerCase()) {
+      res.status(400).json({
+        error: "No account found with that username and email combination.",
+      });
+      return;
+    }
+
+    if (!user.is_active) {
+      res.status(403).json({ error: "Account is inactive. Contact your administrator." });
+      return;
+    }
+
+    await db
+      .update(usersTable)
+      .set({ password_hash: newHash })
+      .where(eq(usersTable.farmer_id, user.farmer_id));
+
+    res.json({ message: "Password reset successfully. You can now sign in." });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Password reset failed. Please try again." });
+  }
+});
+
+// ── Change Password (authenticated) ──────────────────────────────────────────
+
+const changePasswordSchema = z.object({
+  current_password: z.string().min(1, "Current password is required"),
+  new_password: passwordSchema,
+});
+
+router.post("/auth/change-password", authMiddleware as any, async (req: AuthRequest, res) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.errors[0].message });
+    return;
+  }
+
+  const { current_password, new_password } = parsed.data;
+
+  try {
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.farmer_id, req.farmer_id!))
+      .limit(1);
+
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    const valid = await bcrypt.compare(current_password, user.password_hash);
+    if (!valid) {
+      res.status(401).json({ error: "Current password is incorrect." });
+      return;
+    }
+
+    if (current_password === new_password) {
+      res.status(400).json({ error: "New password must be different from your current password." });
+      return;
+    }
+
+    const newHash = await bcrypt.hash(new_password, 12);
+    await db
+      .update(usersTable)
+      .set({ password_hash: newHash })
+      .where(eq(usersTable.farmer_id, user.farmer_id));
+
+    res.json({ message: "Password changed successfully." });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to change password." });
   }
 });
 
