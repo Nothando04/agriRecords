@@ -8,6 +8,10 @@ import { authLimiter } from "../middlewares/rateLimiter";
 import { authMiddleware, type AuthRequest } from "../middlewares/auth";
 
 const router = Router();
+
+// Pre-computed dummy hash for timing-safe login (prevents username enumeration).
+// Generated once at startup from a random value so it is never hardcoded.
+const DUMMY_HASH = await bcrypt.hash(Math.random().toString(36), 12);
 const JWT_SECRET = process.env.SESSION_SECRET || "agrirecords-secret-2024";
 
 // ── Validation schemas ────────────────────────────────────────────────────────
@@ -126,8 +130,7 @@ router.post("/auth/login", authLimiter as any, async (req, res) => {
       .limit(1);
 
     // Always run bcrypt comparison even on failure to prevent timing attacks
-    const dummyHash = "$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewlPfZi4WRhNJP5S";
-    const hashToCompare = user ? user.password_hash : dummyHash;
+    const hashToCompare = user ? user.password_hash : DUMMY_HASH;
     const valid = await bcrypt.compare(password, hashToCompare);
 
     if (!user || !valid) {
